@@ -652,6 +652,8 @@
     body.readonly-viewer-mode [data-delete-campaign],
     body.readonly-viewer-mode [data-delete-report],
     body.readonly-viewer-mode [data-delete-trial],
+    body.readonly-viewer-mode [data-confirm-teacher-payout],
+    body.readonly-viewer-mode [data-undo-teacher-payout],
     body.readonly-viewer-mode [data-toggle-edit-teacher],
     body.readonly-viewer-mode [data-renew-student],
     body.readonly-viewer-mode [data-inc-student],
@@ -1204,6 +1206,8 @@
               <button type="button" id="btnDownloadSupAppDirect" class="btn btn-soft" style="justify-content:flex-start; width:100%;">📤 تنزيل نسخة الإشراف (.html)</button>
               <button type="button" id="btnDownloadJsonBackup" class="btn btn-soft" style="justify-content:flex-start; width:100%;">💾 حفظ نسخة احتياطية (JSON)</button>
               <button type="button" id="btnExportSummaryCsv" class="btn btn-soft" style="justify-content:flex-start; width:100%;">📥 تصدير شيت الميزانية (CSV)</button>
+              <button type="button" id="btnHeaderExportStudentsCsv" class="btn btn-soft" style="justify-content:flex-start; width:100%;">🎓 تصدير شيت الطلاب (CSV)</button>
+              <button type="button" id="btnHeaderExportTeachersCsv" class="btn btn-soft" style="justify-content:flex-start; width:100%;">👤 تصدير شيت المعلمين (CSV)</button>
             </div>
           </div>
         </div>
@@ -2121,9 +2125,12 @@
               </div>
               <select id="teacherFilterSelect" class="form-select" style="width: auto; padding: 6px 10px; font-size: 0.78rem;">
                 <option value="ALL">جميع المعلمين</option>
+                <option value="READY_PAYOUT">🔔 اكتملت الحلقات (جاهز للتحويل)</option>
+                <option value="PAID_OUT">✅ تم التحويل لهم</option>
                 <option value="UNASSIGNED">⚠️ بلا طلاب (جاهز)</option>
                 <option value="ACTIVE">✅ نشط مع طلاب</option>
               </select>
+              <button type="button" id="btnConfirmAllReadyPayouts" class="btn btn-emerald hidden" style="padding:6px 12px; font-size:0.76rem; font-weight:800;" title="اعتماد تم التحويل لجميع المعلمين الذين اكتملت باقاتهم حتى الآن بضغطة واحدة">✅ اعتماد تم التحويل للجميع</button>
               <button type="button" id="btnExportTeachersCsv" class="btn btn-soft">📥 تصدير CSV</button>
             </div>
           </div>
@@ -2906,6 +2913,7 @@
       currencySettlements: [],
       monthlyArchives: [],
       carriedTeacherDues: [],
+      teacherPayouts: [],
       academyPolicies: 'التوقيت المعتمد هو توقيت مصر. الأخوان المرتبطان بباقة عائلية يُحسبان طالبين بعداد مستقل وسعر واحد. نسبة الأكاديمية هي الثلثان وأرباح الإدارة هي الثلث.',
       includeHistoricalGap: true,
       adMode: 'PERCENTAGE',
@@ -2954,7 +2962,15 @@
       "  if (!dbSheet) {",
       "    return ContentService.createTextOutput(JSON.stringify({ status: 'empty' })).setMimeType(ContentService.MimeType.JSON);",
       "  }",
-      "  var jsonStr = dbSheet.getRange('A1').getValue();",
+      "  var lastRow = dbSheet.getLastRow();",
+      "  if (lastRow < 1) {",
+      "    return ContentService.createTextOutput(JSON.stringify({ status: 'empty' })).setMimeType(ContentService.MimeType.JSON);",
+      "  }",
+      "  var vals = dbSheet.getRange(1, 1, lastRow, 1).getValues();",
+      "  var jsonStr = '';",
+      "  for (var i = 0; i < vals.length; i++) {",
+      "    if (vals[i][0]) jsonStr += String(vals[i][0]);",
+      "  }",
       "  if (!jsonStr) {",
       "    return ContentService.createTextOutput(JSON.stringify({ status: 'empty' })).setMimeType(ContentService.MimeType.JSON);",
       "  }",
@@ -3009,10 +3025,17 @@
       "    var raw = e.postData.contents;",
       "    var payload = JSON.parse(raw);",
       "",
-      "    // 1. حفظ قاعدة البيانات المشتركة كاملة للمزامنة بين الإدارة والإشراف",
+      "    // 1. حفظ قاعدة البيانات المشتركة بتقسيم تلقائي (40,000 حرف لكل خلية لتجاوز حد 50,000 حرف في Google Sheets للأبد)",
       "    var dbSheet = ss.getSheetByName('_DB_STATE_') || ss.insertSheet('_DB_STATE_');",
-      "    dbSheet.getRange('A1').setValue(JSON.stringify({ status: 'ok', sharedState: payload.sharedState, updatedBy: payload.updatedBy, updatedAt: payload.updatedAt }));",
-      "    dbSheet.getRange('B1').setValue('آخر تحديث بواسطة: ' + payload.updatedBy + ' في ' + payload.updatedAt);",
+      "    var fullJson = JSON.stringify({ status: 'ok', sharedState: payload.sharedState, updatedBy: payload.updatedBy, updatedAt: payload.updatedAt });",
+      "    var CHUNK_SIZE = 40000;",
+      "    var rowsToWrite = [];",
+      "    for (var pos = 0; pos < fullJson.length; pos += CHUNK_SIZE) {",
+      "      rowsToWrite.push([fullJson.slice(pos, pos + CHUNK_SIZE)]);",
+      "    }",
+      "    dbSheet.clearContents();",
+      "    dbSheet.getRange(1, 1, rowsToWrite.length, 1).setValues(rowsToWrite);",
+      "    dbSheet.getRange('B1').setValue('آخر تحديث بواسطة: ' + payload.updatedBy + ' في ' + payload.updatedAt + ' (' + rowsToWrite.length + ' أجزاء)');",
       "",
       "    // 2. تحديث ورقة الميزانية المقروءة بالجنيه المصري",
       "    var s = payload.summary;",
@@ -4574,6 +4597,7 @@
         currencySettlements: state.currencySettlements || [],
         monthlyArchives: state.monthlyArchives || [],
         carriedTeacherDues: state.carriedTeacherDues || [],
+        teacherPayouts: state.teacherPayouts || [],
         monthLabel: state.monthLabel,
         includeHistoricalGap: state.includeHistoricalGap,
         adMode: state.adMode,
@@ -4652,6 +4676,7 @@
             if (Array.isArray(sh.currencySettlements)) state.currencySettlements = mergeArraysById(sh.currencySettlements, state.currencySettlements || []);
             if (Array.isArray(sh.monthlyArchives)) state.monthlyArchives = mergeArraysById(sh.monthlyArchives, state.monthlyArchives || []);
             if (Array.isArray(sh.carriedTeacherDues)) state.carriedTeacherDues = mergeArraysById(sh.carriedTeacherDues, state.carriedTeacherDues || []);
+            if (Array.isArray(sh.teacherPayouts)) state.teacherPayouts = mergeArraysById(sh.teacherPayouts, state.teacherPayouts || []);
             if (sh.monthLabel) state.monthLabel = sh.monthLabel;
             if (typeof sh.includeHistoricalGap === 'boolean') state.includeHistoricalGap = sh.includeHistoricalGap;
             if (sh.adMode) state.adMode = sh.adMode;
@@ -4667,7 +4692,12 @@
               var pendingOk = applyAccessCodeLogin(window.__pendingAccessCode, false);
               if (pendingOk) window.__pendingAccessCode = null;
             }
+            var cloudStuCount = Array.isArray(sh.students) ? sh.students.length : 0;
+            var cloudLesCount = Array.isArray(sh.lessons) ? sh.lessons.length : 0;
             renderAll(true);
+            if (state.students.length > cloudStuCount || state.lessons.length > cloudLesCount) {
+              setTimeout(function () { pushToCloud(true); }, 600);
+            }
             if (!silent) showToast('⬇️ تم جلب ودمج أحدث تعديلات الفريق (' + state.lastUpdatedBy + ') بنجاح', false);
           } else {
             pushToCloud(true);
@@ -5720,9 +5750,22 @@
         tSearchInput.value = state.teacherSearchQuery || '';
       }
       var qTeacher = (state.teacherSearchQuery || '').trim().toLowerCase();
+      var activePayoutMonth = state.activeFinanceMonth || 'ALL';
+      function getTeacherPayoutsForScope(tId) {
+        return (state.teacherPayouts || []).filter(function (p) {
+          if (p.teacherId !== tId) return false;
+          if (activePayoutMonth === 'ALL') return true;
+          return p.monthKey === activePayoutMonth;
+        });
+      }
+
       var filtered = state.teachers.filter(function (t) {
-        var st = summary.teacherStats[t.id];
-        var cnt = st ? st.assignedCount : 0;
+        var st = summary.teacherStats[t.id] || { assignedCount: 0, paidWage: 0, pendingWage: 0 };
+        var cnt = st.assignedCount || 0;
+        var paidOutSum = getTeacherPayoutsForScope(t.id).reduce(function (acc, p) { return acc + Number(p.amountEGP || 0); }, 0);
+        var remReady = Math.max(0, (st.paidWage || 0) - paidOutSum);
+        if (state.teacherFilter === 'READY_PAYOUT' && remReady <= 0.01) return false;
+        if (state.teacherFilter === 'PAID_OUT' && paidOutSum <= 0.01) return false;
         if (state.teacherFilter === 'UNASSIGNED' && cnt !== 0) return false;
         if (state.teacherFilter === 'ACTIVE' && cnt <= 0) return false;
         if (qTeacher) {
@@ -5731,6 +5774,20 @@
         }
         return true;
       });
+
+      var readyAllCount = 0;
+      var readyAllSum = 0;
+      state.teachers.forEach(function (t) {
+        var st = summary.teacherStats[t.id] || { paidWage: 0 };
+        var paidSum = getTeacherPayoutsForScope(t.id).reduce(function (a, p) { return a + Number(p.amountEGP || 0); }, 0);
+        var rem = Math.max(0, (st.paidWage || 0) - paidSum);
+        if (rem > 0.01) { readyAllCount++; readyAllSum += rem; }
+      });
+      var btnBulkPay = document.getElementById('btnConfirmAllReadyPayouts');
+      if (btnBulkPay) {
+        btnBulkPay.classList.toggle('hidden', !(perms.isAdmin && readyAllCount > 0));
+        btnBulkPay.textContent = '✅ اعتماد تم التحويل للجميع (' + readyAllCount + ' معلم • ' + readyAllSum.toFixed(0) + ' ج)';
+      }
 
       if (filtered.length === 0) {
         container.innerHTML = '<div style="text-align:center; padding:28px; color:var(--slate-500); background:var(--slate-50); border-radius:12px; border:1px dashed var(--slate-300);">🔍 لا يوجد معلم مطابق لبحثك حالياً — جرب كتابة جزء من الاسم أو التخصص أو اختر "جميع المعلمين".</div>';
@@ -5763,20 +5820,65 @@
           '</div>';
         }
 
-        return '<div class="card" style="margin-bottom: 12px; background:' + (isIdle ? '#FFFBEB' : '#FFFFFF') + '; border-color:' + (isIdle ? '#FCD34D' : 'var(--slate-200)') + ';">' +
+        var completedStus = state.students.filter(function (s) {
+          if (s.teacherId !== t.id) return false;
+          if (activePayoutMonth !== 'ALL' && getStudentTransferMonthKey(s) !== activePayoutMonth) return false;
+          return s.consumedLessons >= s.totalLessons;
+        });
+        var tPayouts = getTeacherPayoutsForScope(t.id);
+        var alreadyPaidOut = tPayouts.reduce(function (acc, p) { return acc + Number(p.amountEGP || 0); }, 0);
+        var remainingReady = Math.max(0, (st.paidWage || 0) - alreadyPaidOut);
+        var lastPayout = tPayouts[0] || null;
+
+        var completionAndPayoutBadge = '';
+        if (perms.see_teacher_rates) {
+          if (remainingReady > 0.01) {
+            completionAndPayoutBadge = ' <span class="status-pill pill-blue" style="border:1px solid #3B82F6; font-weight:800;">🔔 تم اكتمال الحلقات — جاهز للتحويل (' + remainingReady.toFixed(2) + ' ج)</span>';
+          } else if (alreadyPaidOut > 0.01) {
+            completionAndPayoutBadge = ' <span class="status-pill pill-emerald" style="border:1px solid #10B981; font-weight:800;">✅ تم التحويل (' + alreadyPaidOut.toFixed(2) + ' ج)</span>';
+          } else if (completedStus.length > 0) {
+            completionAndPayoutBadge = ' <span class="status-pill pill-blue">🏁 اكتملت حلقات (' + completedStus.length + ')</span>';
+          } else if (st.pendingWage > 0) {
+            completionAndPayoutBadge = ' <span class="status-pill pill-amber">⏳ حلقات جارية لم تكتمل بعد</span>';
+          }
+        }
+
+        var completedStudentsStrip = '';
+        if (completedStus.length > 0) {
+          completedStudentsStrip = '<div style="margin-top:6px; font-size:0.75rem; color:#065F46; background:#ECFDF5; border:1px solid #A7F3D0; border-radius:8px; padding:4px 9px; display:inline-block;">' +
+            '🏁 <strong>تم اكتمال حلقات الباقة للطلاب:</strong> ' + completedStus.map(function (cs) { return escHtml(cs.name) + ' (' + cs.consumedLessons + '/' + cs.totalLessons + ')'; }).join('، ') +
+          '</div>';
+        }
+
+        var payoutActionBtn = '';
+        if (perms.isAdmin && perms.see_teacher_rates) {
+          if (remainingReady > 0.01) {
+            payoutActionBtn = '<button type="button" class="btn btn-emerald" style="background:linear-gradient(135deg,#059669,#10B981); font-weight:800;" data-confirm-teacher-payout="' + t.id + '" data-payout-amt="' + remainingReady.toFixed(2) + '" title="اعتماد أنه تم تحويل الأجر المستحق للمعلم الآن">💸 اعتماد تم التحويل (' + remainingReady.toFixed(2) + ' ج)</button>';
+          } else if (lastPayout) {
+            payoutActionBtn = '<button type="button" class="btn btn-soft" style="color:#065F46; border-color:#A7F3D0;" data-undo-teacher-payout="' + lastPayout.id + '" title="إلغاء آخر اعتماد تحويل للمعلم">✅ تم التحويل (' + escHtml(lastPayout.paidAt) + ') ↩️</button>';
+          }
+        }
+
+        var cardBorderCol = (remainingReady > 0.01 && perms.see_teacher_rates) ? '#3B82F6' : ((alreadyPaidOut > 0.01 && remainingReady <= 0.01 && perms.see_teacher_rates) ? '#10B981' : (isIdle ? '#FCD34D' : 'var(--slate-200)'));
+        var cardBgCol = (remainingReady > 0.01 && perms.see_teacher_rates) ? '#F0F9FF' : ((alreadyPaidOut > 0.01 && remainingReady <= 0.01 && perms.see_teacher_rates) ? '#F0FDF4' : (isIdle ? '#FFFBEB' : '#FFFFFF'));
+
+        return '<div class="card" style="margin-bottom: 12px; background:' + cardBgCol + '; border:1.5px solid ' + cardBorderCol + ';">' +
           '<div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">' +
           '<div>' +
-          '<strong style="font-size:1rem;">' + t.name + '</strong> ' +
+          '<strong style="font-size:1rem;">' + escHtml(t.name) + '</strong> ' +
           '<span class="status-pill ' + (isIdle ? 'pill-amber' : 'pill-emerald') + '">' +
           (isIdle ? '⚠️ جاهز بلا طلاب' : '✅ ' + st.assignedCount + ' طلاب') + '</span>' +
+          completionAndPayoutBadge +
           '<div style="font-size:0.78rem; color:var(--slate-500); margin-top:4px;">' +
-          t.specialization + (t.age ? (' • ' + t.age + ' سنة') : '') + ' • واتساب: <span dir="ltr">' + t.phone + '</span>' + (perms.see_teacher_rates ? (' • سعر 1: <strong>' + t.rate1 + ' جنيه</strong> | سعر 2: <strong>' + t.rate2 + ' جنيه</strong>') : '') +
+          escHtml(t.specialization) + (t.age ? (' • ' + escHtml(t.age) + ' سنة') : '') + ' • واتساب: <span dir="ltr">' + escHtml(t.phone) + '</span>' + (perms.see_teacher_rates ? (' • سعر 1: <strong>' + t.rate1 + ' جنيه</strong> | سعر 2: <strong>' + t.rate2 + ' جنيه</strong>') : '') +
           '</div>' +
+          completedStudentsStrip +
           '</div>' +
-          '<div style="display:flex; flex-wrap:wrap; gap:6px;">' +
-          (perms.edit_teachers ? '<button type="button" class="btn btn-primary" data-toggle-edit-teacher="' + t.id + '">✏️ ' + (isEditing ? 'إغلاق التعديل' : 'تعديل بيانات المعلم') + '</button>' : '') +
+          '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">' +
+          payoutActionBtn +
+          (perms.edit_teachers ? '<button type="button" class="btn btn-primary" data-toggle-edit-teacher="' + t.id + '">✏️ ' + (isEditing ? 'إغلاق التعديل' : 'تعديل') + '</button>' : '') +
           (perms.copy_whatsapp ? '<button type="button" class="btn btn-emerald" data-whatsapp-teacher="' + t.id + '">📲 كشف واتساب</button>' : '') +
-          (perms.delete_items ? '<button type="button" class="btn btn-danger-soft" data-delete-teacher="' + t.id + '">🗑️ نقل للسلة</button>' : '') +
+          (perms.delete_items ? '<button type="button" class="btn btn-danger-soft" data-delete-teacher="' + t.id + '">🗑️ للسلة</button>' : '') +
           '</div>' +
           '</div>' +
           editFormHtml +
@@ -7519,6 +7621,34 @@
           return;
         }
 
+        // اعتماد تم تحويل راتب المعلم (للمكتمل) أو التراجع عنه
+        var confirmPayoutTid = target.getAttribute('data-confirm-teacher-payout');
+        if (confirmPayoutTid) {
+          var tObjP = state.teachers.find(function (x) { return x.id === confirmPayoutTid; });
+          var pAmt = Number(target.getAttribute('data-payout-amt')) || 0;
+          if (tObjP && pAmt > 0) {
+            state.teacherPayouts = state.teacherPayouts || [];
+            state.teacherPayouts.unshift({
+              id: 'pay_' + Date.now(),
+              teacherId: tObjP.id,
+              teacherName: tObjP.name,
+              monthKey: (state.activeFinanceMonth && state.activeFinanceMonth !== 'ALL') ? state.activeFinanceMonth : getLocalTodayIso().slice(0, 7),
+              amountEGP: pAmt,
+              paidAt: new Date().toLocaleDateString('ar-EG')
+            });
+            renderAll();
+            showToast('✅ تم اعتماد تحويل راتب المعلم "' + tObjP.name + '" بمبلغ ' + pAmt.toFixed(2) + ' جنيه بنجاح!', false);
+          }
+          return;
+        }
+        var undoPayoutId = target.getAttribute('data-undo-teacher-payout');
+        if (undoPayoutId) {
+          state.teacherPayouts = (state.teacherPayouts || []).filter(function (p) { return p.id !== undoPayoutId; });
+          renderAll();
+          showToast('↩️ تم إلغاء اعتماد التحويل وإعادة المبلغ لقائمة الجاهز للتحويل', false);
+          return;
+        }
+
         // كشف واتساب معلم بالجنيه المصري
         var waTeacherId = target.getAttribute('data-whatsapp-teacher');
         if (waTeacherId) {
@@ -7909,7 +8039,41 @@
 
       // أزرار تصدير CSV
       document.getElementById('btnExportSummaryCsv').addEventListener('click', function () { exportCSV('summary'); });
+      document.getElementById('btnHeaderExportStudentsCsv').addEventListener('click', function () { exportCSV('students'); });
+      document.getElementById('btnHeaderExportTeachersCsv').addEventListener('click', function () { exportCSV('teachers'); });
       document.getElementById('btnExportLessonsCsv').addEventListener('click', function () { exportCSV('lessons'); });
+      var btnBulkPayEl = document.getElementById('btnConfirmAllReadyPayouts');
+      if (btnBulkPayEl) {
+        btnBulkPayEl.addEventListener('click', function () {
+          if (!getActivePermissions().isAdmin) return;
+          var sum = computeFinancials();
+          var mKey = (state.activeFinanceMonth && state.activeFinanceMonth !== 'ALL') ? state.activeFinanceMonth : getLocalTodayIso().slice(0, 7);
+          var todayStr = new Date().toLocaleDateString('ar-EG');
+          var countSettled = 0;
+          state.teacherPayouts = state.teacherPayouts || [];
+          state.teachers.forEach(function (t) {
+            var st = sum.teacherStats[t.id] || { paidWage: 0 };
+            var paidSum = state.teacherPayouts.filter(function (p) {
+              if (p.teacherId !== t.id) return false;
+              return (state.activeFinanceMonth === 'ALL' || !state.activeFinanceMonth) ? true : (p.monthKey === state.activeFinanceMonth);
+            }).reduce(function (a, p) { return a + Number(p.amountEGP || 0); }, 0);
+            var rem = Math.max(0, (st.paidWage || 0) - paidSum);
+            if (rem > 0.01) {
+              state.teacherPayouts.unshift({
+                id: 'pay_' + Date.now() + '_' + t.id,
+                teacherId: t.id,
+                teacherName: t.name,
+                monthKey: mKey,
+                amountEGP: Number(rem.toFixed(2)),
+                paidAt: todayStr
+              });
+              countSettled++;
+            }
+          });
+          renderAll();
+          showToast('✅ تم اعتماد التحويل لجميع المعلمين المنتهين (' + countSettled + ' معلم) وتصفير الرصيد المستحق الآن!', false);
+        });
+      }
       document.getElementById('btnExportTeachersCsv').addEventListener('click', function () { exportCSV('teachers'); });
       document.getElementById('btnExportStudentsCsv').addEventListener('click', function () { exportCSV('students'); });
       document.getElementById('btnExportCampaignsCsv').addEventListener('click', function () { exportCSV('campaigns'); });
