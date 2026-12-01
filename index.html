@@ -4608,21 +4608,42 @@
         confidentialNotes: state.confidentialNotes
       };
 
-      fetch(url, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          updatedBy: state.lastUpdatedBy,
-          updatedAt: nowStr,
-          summary: computeFinancials(),
-          sharedState: sharedState
-        })
-      }).then(function () {
-        if (!silent) showToast('☁️ تم حفظ ورفع التعديلات إلى Google Sheets والفريق بنجاح', false);
-      }).catch(function () {
-        if (!silent) showToast('تعذر الاتصال بالرابط السحابي، تأكد من صلاحية النشر كـ Anyone', false);
+      var pushBody = JSON.stringify({
+        updatedBy: state.lastUpdatedBy,
+        updatedAt: nowStr,
+        summary: computeFinancials(),
+        sharedState: sharedState
       });
+      function doPushAttempt(retryLeft) {
+        fetch(url, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: pushBody
+        }).then(function (r) {
+          return r.text();
+        }).then(function (txt) {
+          var ok = true;
+          try {
+            var parsedResp = JSON.parse(txt);
+            if (parsedResp && parsedResp.status && parsedResp.status !== 'ok') ok = false;
+          } catch (e) {}
+          if (ok) {
+            if (!silent) showToast('☁️ تم حفظ ورفع جميع البيانات (' + state.students.length + ' طالب) إلى Google Sheets بنجاح!', false);
+          } else if (retryLeft > 0) {
+            setTimeout(function () { doPushAttempt(retryLeft - 1); }, 2000);
+          } else if (!silent) {
+            showToast('⚠️ السحابة رفضت الحفظ — تأكد من تحديث كود Apps Script ونشر إصدار جديد', false);
+          }
+        }).catch(function () {
+          if (retryLeft > 0) {
+            setTimeout(function () { doPushAttempt(retryLeft - 1); }, 2000);
+          } else if (!silent) {
+            showToast('تعذر الاتصال السحابي، لكن تعديلاتك محفوظة محلياً بأمان', false);
+          }
+        });
+      }
+      doPushAttempt(1);
     }
 
     function pullFromCloud(silent) {
@@ -4634,7 +4655,8 @@
         return;
       }
       isPullingNow = true;
-      fetch(url, { method: 'GET', redirect: 'follow' })
+      var freshGetUrl = url + (url.indexOf('?') === -1 ? '?' : '&') + '_t=' + Date.now();
+      fetch(freshGetUrl, { method: 'GET', redirect: 'follow', cache: 'no-store' })
         .then(function (res) { return res.json(); })
         .then(function (data) {
           isPullingNow = false;
@@ -4693,10 +4715,12 @@
               if (pendingOk) window.__pendingAccessCode = null;
             }
             var cloudStuCount = Array.isArray(sh.students) ? sh.students.length : 0;
+            var cloudTeaCount = Array.isArray(sh.teachers) ? sh.teachers.length : 0;
             var cloudLesCount = Array.isArray(sh.lessons) ? sh.lessons.length : 0;
+            var cloudRepCount = Array.isArray(sh.dailyReports) ? sh.dailyReports.length : 0;
             renderAll(true);
-            if (state.students.length > cloudStuCount || state.lessons.length > cloudLesCount) {
-              setTimeout(function () { pushToCloud(true); }, 600);
+            if (state.students.length > cloudStuCount || state.teachers.length > cloudTeaCount || state.lessons.length > cloudLesCount || state.dailyReports.length > cloudRepCount) {
+              setTimeout(function () { pushToCloud(true); }, 350);
             }
             if (!silent) showToast('⬇️ تم جلب ودمج أحدث تعديلات الفريق (' + state.lastUpdatedBy + ') بنجاح', false);
           } else {
@@ -4835,9 +4859,10 @@
       
 
       updateSyncStatusUI();
-      if (!skipAutoPush && hasCompletedInitialPull && state.autoPushSync && state.webhookUrl) {
+      var effectiveAutoPush = !getActivePermissions().isAdmin ? true : !!state.autoPushSync;
+      if (!skipAutoPush && hasCompletedInitialPull && effectiveAutoPush && state.webhookUrl) {
         if (pushDebounceTimer) clearTimeout(pushDebounceTimer);
-        pushDebounceTimer = setTimeout(function () { pushToCloud(true); }, 1800);
+        pushDebounceTimer = setTimeout(function () { pushToCloud(true); }, 300);
       }
       document.getElementById('codeDisplayBox').textContent =
         state.activeCodeTab === 'apps_script' ? APPS_SCRIPT_CODE : PYTHON_CODE;
